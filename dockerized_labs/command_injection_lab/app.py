@@ -2,6 +2,7 @@ from flask import Flask, render_template, request
 import subprocess
 import os
 import ast
+import re
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = "your-secret-key-here"
@@ -13,27 +14,49 @@ def index():
     return render_template("index.html")
 
 
+def is_valid_domain(domain):
+    """Validate domain name to prevent command injection."""
+    if not domain or len(domain) > 253:
+        return False
+    # Allow letters, digits, hyphens, dots (for subdomains), and wildcards for DNS tools
+    pattern = r'^[a-zA-Z0-9*][-a-zA-Z0-9.*]*[a-zA-Z0-9*]$'
+    return bool(re.match(pattern, domain)) and '..' not in domain
+
+
 @app.route("/lab1", methods=["GET", "POST"])
 def lab1():
-    """Lab 1: Name Server Lookup with Command Injection"""
+    """Lab 1: Name Server Lookup"""
     if request.method == "POST":
-        domain = request.form.get("domain", "")
+        domain = request.form.get("domain", "").strip()
         os_type = request.form.get("os", "")
 
+        # Validate OS type against allowlist
+        if os_type not in ("win", "linux"):
+            return render_template("lab1.html", output="Error: Invalid OS type specified."), 400
+
+        # Validate domain to prevent command injection
+        if not is_valid_domain(domain):
+            return render_template("lab1.html", output="Error: Invalid domain name."), 400
+
+        # Build command as list to avoid shell injection
         if os_type == "win":
-            command = f"nslookup {domain}"
+            cmd = ["nslookup", domain]
         else:
-            command = f"dig {domain}"
+            cmd = ["dig", domain]
 
         try:
-            # Intentionally vulnerable command execution
-            process = subprocess.Popen(
-                command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False
             )
-            stdout, stderr = process.communicate()
-            output = stdout.decode("utf-8") + stderr.decode("utf-8")
+            output = result.stdout + result.stderr
+        except subprocess.TimeoutExpired:
+            output = "Error: Command timed out."
         except Exception as e:
-            output = str(e)
+            output = f"Error: {str(e)}"
 
         return render_template("lab1.html", output=output)
 
